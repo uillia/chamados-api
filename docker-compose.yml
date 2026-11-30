@@ -1,8 +1,7 @@
-# Ambiente local: API + PostgreSQL próprio. Não usa o Neon.
+# Só a API, conectada a um banco que já existe. Preencha o .env antes.
 #   docker compose up --build -d
 name: chamados
 
-# Cada serviço roda em um contêiner. Eles se encontram na rede pelo nome: a API usa "Host=db".
 services:
   api:
     build: .
@@ -11,32 +10,10 @@ services:
       # ${NOME:-valor} usa o valor se a variável estiver vazia ou não existir. Nesse caso, ${NOME:?mensagem} mostra um erro.
       - "127.0.0.1:${API_PORTA:-8080}:8080"
     environment:
-      ConnectionStrings__Padrao: "Host=db;Database=chamados;Username=chamados;Password=${POSTGRES_PASSWORD:?defina no .env}"
+      PGHOST: "${PGHOST:?preencha no .env}"
+      PGDATABASE: "${PGDATABASE:?preencha no .env}"
+      PGUSER: "${PGUSER:?preencha no .env}"
+      PGPASSWORD: "${PGPASSWORD:?preencha no .env}"
+      PGSSLMODE: "${PGSSLMODE:-require}"
       Jwt__Chave: "${JWT_CHAVE:?defina no .env}"
-      Gestor__Nome: "${GESTOR_NOME:-Gestor}"
-      Gestor__Email: "${GESTOR_EMAIL:?defina no .env}"
-      Gestor__Senha: "${GESTOR_SENHA:?defina no .env}"
-    # A API só inicia depois que o healthcheck confirma que o banco está pronto.
-    depends_on:
-      db:
-        condition: service_healthy
     restart: unless-stopped
-
-  db:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: chamados
-      POSTGRES_USER: chamados
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?defina no .env}"
-    volumes:
-      # O volume guarda os dados fora do contêiner. Eles continuam lá mesmo se o contêiner for recriado.
-      - dados:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chamados -d chamados"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-
-volumes:
-  dados:

@@ -20,14 +20,5 @@ services:
         sync: false
       - key: PGSSLMODE
         value: require
-      # O banco do Neon já tem as tabelas.
-      - key: Banco__AplicarMigrations
-        value: "false"
       - key: Jwt__Chave
         generateValue: true
-      - key: Gestor__Nome
-        value: Gestor
-      - key: Gestor__Email
-        sync: false
-      - key: Gestor__Senha
-        sync: false

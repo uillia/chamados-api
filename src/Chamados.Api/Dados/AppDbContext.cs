@@ -12,9 +12,7 @@ namespace Chamados.Api.Dados;
 //
 // ": DbContext(options)" herda de DbContext e passa as opções definidas em Program.cs para ele.
 //
-// MIGRATIONS são as versões da estrutura do banco e ficam em Dados/Migrations. Como são geradas pelo
-// "dotnet ef", não receberam comentários de estudo. Quando você altera as entidades ou este arquivo
-// e isso muda o banco, precisa criar uma nova migration com "dotnet ef migrations add Nome".
+// Esta classe só descreve as tabelas. A API não as cria nem altera: elas já precisam existir no banco.
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     // Cada DbSet representa uma tabela. Por exemplo, db.Usuarios.Where(u => u.Ativo) vira um SELECT com

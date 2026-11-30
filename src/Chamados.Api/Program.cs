@@ -182,9 +182,7 @@ app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous().ExcludeFrom
 app.MapControllers();
 
 // "await" espera a operação terminar sem prender a thread, que pode atender outras requisições.
-// A API só começa a receber requisições na linha seguinte, com o banco já preparado.
 // RunAsync mantém a API rodando até que alguém a encerre.
-await app.InicializarBancoAsync();
 await app.RunAsync();
 
 // O compilador já cria a classe Program. Esta declaração "partial" se junta a ela e a torna pública

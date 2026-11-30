@@ -56,9 +56,7 @@ chamados-api/
 │   │   └── Erros.cs            exceções esperadas
 │   ├── Dados/
 │   │   ├── AppDbContext.cs         tabelas, tamanhos, índices e relacionamentos
-│   │   ├── ConexaoPostgres.cs      monta a conexão com o banco
-│   │   ├── InicializadorBanco.cs   aplica migrations e cria o primeiro gestor
-│   │   └── Migrations/             versões da estrutura do banco
+│   │   └── ConexaoPostgres.cs      monta a conexão com o banco
 │   ├── Contratos/              JSON de entrada e saída, validação e paginação
 │   ├── Controllers/
 │   │   ├── ApiController.cs        classe base
@@ -73,12 +71,10 @@ chamados-api/
 │   └── wwwroot/
 │       └── swagger-auth.js     envia e renova o JWT no Swagger
 ├── tests/Chamados.Testes/      testes de integração
-├── banco/                      scripts SQL para usar um banco que já existe
 ├── docs/                       documentação
 ├── .github/workflows/ci.yml    testes e build no GitHub Actions
 ├── Dockerfile                  imagem de produção
-├── docker-compose.yml          API e banco locais
-├── docker-compose.neon.yml     API com o banco do Neon e verificação do banco
+├── docker-compose.yml          API, conectada a um banco que já existe
 ├── docker-compose.testes.yml   testes com um banco temporário
 └── render.yaml                 publicação no Render
 ```
@@ -167,6 +163,8 @@ O gestor não pode alterar a própria conta, para não perder o acesso por engan
 
 ## Banco de dados
 
+Esta é a estrutura que a API espera encontrar. Ela não cria nem altera as tabelas.
+
 ```mermaid
 erDiagram
     usuarios ||--o{ sessoes : possui
@@ -216,30 +214,12 @@ Os usuários não são apagados pela API, só desativados. O índice único impe
 - Se um usuário for apagado diretamente no banco, as sessões dele também são apagadas (`ON DELETE CASCADE`).
 - As sessões vencidas de um usuário são apagadas quando ele faz login de novo. Até lá, continuam na tabela, mas não dão acesso.
 
-### Migrations
-
-A estrutura do banco é criada pela migration `Inicial`, em `src/Chamados.Api/Dados/Migrations`. O EF Core registra as migrations aplicadas na tabela `__EFMigrationsHistory`.
-
-| Ambiente | Aplica migrations ao iniciar? |
-| --- | --- |
-| Local e testes | Sim |
-| Neon e Render | Não, porque o banco já tem as tabelas |
-
-Veja no README como [criar uma migration](../README.md#mudar-a-estrutura-do-banco).
-
 ## O que acontece ao iniciar
 
 1. A API confere as opções do JWT.
-2. Se `Banco__AplicarMigrations` for `true`, aplica as migrations pendentes. Esse é o padrão quando a variável não é definida.
-3. Se não houver nenhum usuário com o perfil `Gestor`, mesmo desativado, tenta criar o primeiro com os dados de `Gestor__Nome`, `Gestor__Email` e `Gestor__Senha`.
-4. Começa a receber requisições.
+2. Começa a receber requisições.
 
-No passo 3, o gestor não é criado em dois casos:
-
-- **Faltam o e-mail ou a senha:** a API registra um aviso no log.
-- **O e-mail já pertence a outro usuário:** a API registra um erro no log e não muda o perfil dele, pois a conta pode ser de outra pessoa.
-
-Nos dois casos, a API inicia normalmente, mas sem um gestor.
+Ao iniciar, **a API não acessa o banco nem cria tabelas ou usuários**. As tabelas descritas acima já precisam existir. Para verificar a conexão, use `/health/ready`, que não confere a estrutura das tabelas.
 
 ## Tratamento de erros
 
@@ -266,7 +246,7 @@ docker compose logs -f api
 ```
 
 - **Requisições:** a API registra método, caminho, status e duração. Cabeçalhos, corpos e parâmetros da URL ficam de fora, para não expor senhas e tokens. As rotas `/health` e `/health/ready` não geram esse registro.
-- **Eventos:** cadastro, login aceito ou recusado, alteração de usuário e criação do primeiro gestor. Esses registros usam ids, e não nomes ou e-mails.
+- **Eventos:** cadastro, login aceito ou recusado e alteração de usuário. Esses registros usam ids, e não nomes ou e-mails.
 
 Para encontrar no log uma requisição que deu erro, use a segunda parte do `traceId` da resposta. Se ele for `00-77e1e130c5f9852de803c7f4366dfd2b-e9d8ad6e9bfc7a64-00`, por exemplo:
 
@@ -278,7 +258,7 @@ No PowerShell, troque `grep` por `Select-String`.
 
 ## Testes
 
-Os testes de integração executam a API inteira na memória e usam um PostgreSQL de verdade. Cada execução cria um banco temporário com as migrations e o apaga no final.
+Os testes de integração executam a API inteira na memória e usam um PostgreSQL de verdade. Cada execução cria um banco temporário, com as tabelas do `AppDbContext` e um gestor, e o apaga no final. Por isso, **os testes não verificam se o banco de produção tem a estrutura esperada**.
 
 | Arquivo | O que testa |
 | --- | --- |

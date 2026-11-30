@@ -12,8 +12,6 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <!-- Gera o documento OpenAPI. -->
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-    <!-- Necessário para criar migrations com o dotnet ef. PrivateAssets evita que o pacote seja repassado a projetos que usem este. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" PrivateAssets="all" />
     <!-- Verifica a conexão com o banco em /health/ready. -->
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.15" />
     <!-- Permite que o EF Core use o PostgreSQL. -->
