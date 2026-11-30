@@ -1,0 +1,10 @@
+bin/
+obj/
+TestResults/
+.vs/
+.vscode/
+*.user
+.env
+appsettings.*.local.json
+
+.fake

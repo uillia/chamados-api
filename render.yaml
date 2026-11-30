@@ -1,0 +1,32 @@
+# Blueprint do Render. Os valores com "sync: false" são pedidos no painel e não ficam no Git.
+services:
+  - type: web
+    name: chamados-api
+    runtime: docker
+    plan: free
+    branch: main
+    # Só publica depois que o GitHub Actions passar.
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health
+    envVars:
+      - key: PGHOST
+        sync: false
+      - key: PGDATABASE
+        sync: false
+      - key: PGUSER
+        sync: false
+      - key: PGPASSWORD
+        sync: false
+      - key: PGSSLMODE
+        value: require
+      # O banco do Neon já tem as tabelas.
+      - key: Banco__AplicarMigrations
+        value: "false"
+      - key: Jwt__Chave
+        generateValue: true
+      - key: Gestor__Nome
+        value: Gestor
+      - key: Gestor__Email
+        sync: false
+      - key: Gestor__Senha
+        sync: false

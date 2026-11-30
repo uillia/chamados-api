@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      # O mesmo comando usado localmente, com um PostgreSQL temporário.
+      - name: Testes de integração
+        run: docker compose -f docker-compose.testes.yml run --rm testes
+
+      - name: Imagem de produção
+        run: docker build -t chamados-api .

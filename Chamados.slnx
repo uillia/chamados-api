@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Chamados.Api/Chamados.Api.csproj" />
+  <Project Path="tests/Chamados.Testes/Chamados.Testes.csproj" />
+</Solution>

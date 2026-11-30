@@ -1,0 +1,36 @@
+# Roda todos os testes sem precisar do SDK do .NET instalado. O banco fica só em memória.
+#   docker compose -f docker-compose.testes.yml run --rm testes
+#   docker compose -f docker-compose.testes.yml down
+name: chamados-testes
+
+services:
+  testes:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /codigo
+    # O código é copiado para que os arquivos de build do container não se misturem aos da sua máquina.
+    command: >
+      bash -c "mkdir /tmp/t && tar -C /codigo --exclude=bin --exclude=obj --exclude=.git --exclude=.env -cf - .
+      | tar -C /tmp/t -xf - && cd /tmp/t && dotnet test --solution Chamados.slnx --output Detailed"
+    environment:
+      TESTES_CONEXAO: "Host=db;Database=postgres;Username=postgres;Password=testes"
+    volumes:
+      - .:/codigo:ro
+      - nuget:/root/.nuget/packages
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: testes
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  nuget:

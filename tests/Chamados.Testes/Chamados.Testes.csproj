@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Chamados.Testes</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Executa a API dentro dos testes, sem abrir uma porta de rede. -->
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <!-- Framework de testes. -->
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Equivale a escrever "using Xunit;" em todos os arquivos do projeto. -->
+    <Using Include="Xunit" />
+    <!-- Permite que os testes usem o código da API. -->
+    <ProjectReference Include="../../src/Chamados.Api/Chamados.Api.csproj" />
+  </ItemGroup>
+</Project>

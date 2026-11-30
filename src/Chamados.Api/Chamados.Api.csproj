@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Chamados.Api</RootNamespace>
+    <!-- Os comentários XML dos contratos viram as descrições dos campos no Swagger. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- PackageReference inclui bibliotecas do NuGet, o gerenciador de pacotes do .NET. Esta gera nomes em snake_case no banco. -->
+    <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
+    <!-- Autenticação com JWT. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <!-- Gera o documento OpenAPI. -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <!-- Necessário para criar migrations com o dotnet ef. PrivateAssets evita que o pacote seja repassado a projetos que usem este. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" PrivateAssets="all" />
+    <!-- Verifica a conexão com o banco em /health/ready. -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.15" />
+    <!-- Permite que o EF Core use o PostgreSQL. -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- Página do Swagger. -->
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+  </ItemGroup>
+</Project>

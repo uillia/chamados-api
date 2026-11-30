@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <!-- Este arquivo vale para todos os projetos da pasta. net10.0 é a versão do .NET. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- O compilador avisa quando um valor que pode ser nulo é usado sem verificação. -->
+    <Nullable>enable</Nullable>
+    <!-- Inclui automaticamente os "using" mais comuns. -->
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Avisos do compilador viram erros e impedem o build. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Alertas de vulnerabilidade aparecem no build, mas não o quebram. -->
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>
