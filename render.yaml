@@ -4,6 +4,7 @@ services:
     name: chamados-api
     runtime: docker
     plan: free
+    region: ohio
     branch: main
     # Só publica depois que o GitHub Actions passar.
     autoDeployTrigger: checksPass
