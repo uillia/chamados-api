@@ -46,9 +46,11 @@ A resposta tem `itens`, `pagina`, `tamanho`, `total` e `totalPaginas`.
    ```
 
 3. Quando o JWT expirar, a API responde 401 com `"codigo": "token_expirado"`. Envie o refresh token para [`POST /auth/refresh`](#post-authrefresh) e repita a requisição com o novo JWT.
-4. Se o código for `sessao_encerrada` ou a renovação responder 401, a sessão não vale mais. Peça o login de novo.
+4. Se o código for `sessao_encerrada` ou a renovação responder 401, peça o login de novo.
 
-A cada requisição com JWT, a API confere no banco se a sessão ainda vale e se o usuário está ativo. Ela também usa o perfil atual do usuário, mesmo que o JWT tenha sido emitido com outro. Por isso, logout, desativação e troca de perfil valem já na próxima requisição.
+A cada requisição com JWT, a API confere se a sessão está no prazo e consulta no banco se o usuário está ativo. Ela também usa o perfil atual do usuário, mesmo que o JWT tenha sido emitido com outro. Por isso, desativação e troca de perfil valem já na próxima requisição.
+
+O logout não cancela os tokens: o cliente precisa apagá-los. Quem tiver uma cópia do refresh token pode renovar o acesso até a sessão terminar.
 
 Para evitar o erro `token_expirado`, renove o JWT 30 segundos antes de ele expirar, como o Swagger deste projeto faz.
 
@@ -96,13 +98,15 @@ export async function chamar(rota, opcoes = {}) {
 | `name` | Nome |
 | `email` | E-mail |
 | `perfil` | Perfil no momento da emissão. As permissões seguem o perfil atual, que está no banco |
-| `sid` | Id da sessão |
+| `sessao_exp` | Fim da sessão. Depois dessa data, o JWT não é aceito, mesmo que ainda esteja no prazo |
 | `jti` | Id único do token |
 | `iat`, `nbf` | Data de emissão e início da validade |
 | `exp` | Data de expiração: 15 minutos após a emissão |
 | `iss`, `aud` | Emissor e público: `chamados-api` |
 
-O conteúdo do JWT é assinado, mas não criptografado. Quem tiver o token consegue ler esses dados.
+O refresh token também é um JWT, mas tem outro `aud` (`chamados-api:refresh`) e não traz nome, e-mail, perfil nem `sessao_exp`. Ele expira no fim da sessão. Um tipo de token não pode ser usado no lugar do outro.
+
+O conteúdo dos tokens é assinado, mas não criptografado. Quem tiver um token consegue ler esses dados.
 
 ## Erros
 
@@ -143,10 +147,10 @@ Os erros usam o formato Problem Details, com `Content-Type: application/problem+
 | Erro 401 | Significado | O que fazer |
 | --- | --- | --- |
 | `codigo`: `token_expirado` | O JWT passou dos 15 minutos | Use `POST /auth/refresh` |
-| `codigo`: `sessao_encerrada` | Houve logout, a sessão venceu ou o usuário foi desativado | Use `POST /auth/login`. Se o login falhar, fale com o gestor |
+| `codigo`: `sessao_encerrada` | A sessão terminou ou o usuário foi desativado | Use `POST /auth/login`. Se o login falhar, fale com o gestor |
 | `codigo`: `token_invalido` | O JWT não foi enviado ou não é válido | Use `POST /auth/login` |
 | Sem `codigo`, em `/auth/login` | E-mail ou senha incorretos, ou usuário desativado | Confira os dados ou fale com o gestor |
-| Sem `codigo`, em `/auth/refresh` | A sessão acabou ou o usuário foi desativado | Faça login de novo |
+| Sem `codigo`, em `/auth/refresh` | O refresh token é inválido ou venceu, ou o usuário foi desativado | Faça login de novo |
 
 Exemplo de erro de validação:
 
@@ -206,7 +210,7 @@ Cadastra um usuário. Todo cadastro começa com o perfil `Solicitante`, e só o 
 
 ### `POST /auth/login`
 
-Cria uma sessão e retorna o JWT e o refresh token. Cada login cria uma nova sessão, então o usuário pode usar vários dispositivos ao mesmo tempo.
+Retorna o JWT e o refresh token. Cada login gera novos tokens, então o usuário pode usar vários dispositivos ao mesmo tempo.
 
 | Campo | Obrigatório | Regra |
 | --- | --- | --- |
@@ -248,7 +252,7 @@ Emite um novo JWT de 15 minutos com os dados atuais do usuário, inclusive o per
 
 | Campo | Obrigatório | Regra |
 | --- | --- | --- |
-| `refreshToken` | Sim | Até 200 caracteres |
+| `refreshToken` | Sim | Até 2.048 caracteres |
 
 ```json
 {
@@ -258,15 +262,15 @@ Emite um novo JWT de 15 minutos com os dados atuais do usuário, inclusive o per
 
 **Resposta 200:** os mesmos campos de `POST /auth/login`, com um novo `token`.
 
-**Erros:** 400 e 401 (sessão encerrada ou expirada, ou usuário desativado).
+**Erros:** 400 e 401 (refresh token inválido ou vencido, ou usuário desativado).
 
 ### `POST /auth/logout`
 
-Encerra a sessão. Os JWTs dela deixam de valer já na próxima requisição.
+Indica que o usuário saiu. **A API não cancela os tokens.** O cliente precisa apagar o JWT e o refresh token, que valem até vencer.
 
 O corpo é o mesmo de `POST /auth/refresh`.
 
-**Resposta 204:** sem corpo. A resposta é a mesma se a sessão já não existir.
+**Resposta 204:** sem corpo. A resposta é a mesma se o refresh token for inválido.
 
 **Erro:** 400.
 
@@ -324,7 +328,7 @@ Muda o perfil, ativa ou desativa um usuário. Envie ao menos um campo; os omitid
 }
 ```
 
-A mudança vale já na próxima requisição do usuário. Desativar um usuário também encerra todas as sessões dele. Se for reativado, ele precisa fazer login de novo.
+A mudança vale já na próxima requisição do usuário. Um usuário desativado perde o acesso. Se for reativado, os tokens dele que ainda estiverem no prazo voltam a valer.
 
 **Resposta 200:** o usuário atualizado, com os mesmos campos da lista.
 

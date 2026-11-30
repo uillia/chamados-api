@@ -40,7 +40,7 @@ public class AuthController(AutenticacaoServico autenticacao) : ApiController
     [ProducesResponseType<TokenResposta>(StatusCodes.Status200OK, Description = "Login aceito.")]
     [RespostaErro(400, Erros.Validacao)]
     [RespostaErro(401, "E-mail ou senha inválidos, ou usuário desativado.")]
-    [EndpointDescription("Cria a sessão e retorna um JWT válido por 15 minutos e o refresh token.")]
+    [EndpointDescription("Retorna um JWT válido por 15 minutos e o refresh token, que vale até o fim da sessão.")]
     public async Task<ActionResult<TokenResposta>> Entrar(LoginRequisicao dados, CancellationToken ct) =>
         await autenticacao.EntrarAsync(dados, ct);
 
@@ -48,19 +48,17 @@ public class AuthController(AutenticacaoServico autenticacao) : ApiController
     [EndpointSummary("Renovar o JWT")]
     [ProducesResponseType<TokenResposta>(StatusCodes.Status200OK, Description = "Novo JWT de 15 minutos. O refresh token continua o mesmo.")]
     [RespostaErro(400, Erros.Validacao)]
-    [RespostaErro(401, "Sessão encerrada ou expirada, ou usuário desativado. Faça login de novo.")]
-    [EndpointDescription("Emite outro JWT de 15 minutos enquanto o usuário estiver logado.")]
+    [RespostaErro(401, "Refresh token inválido ou vencido, ou usuário desativado. Faça login de novo.")]
+    [EndpointDescription("Emite outro JWT de 15 minutos enquanto o refresh token valer e o usuário estiver ativo.")]
     public async Task<ActionResult<TokenResposta>> Renovar(RefreshRequisicao dados, CancellationToken ct) =>
         await autenticacao.RenovarAsync(dados.RefreshToken, ct);
 
     [HttpPost("logout")]
     [EndpointSummary("Sair")]
     [RespostaErro(400, Erros.Validacao)]
-    [EndpointDescription("Encerra a sessão. Os JWTs dela deixam de valer já na próxima requisição.")]
-    [ProducesResponseType(StatusCodes.Status204NoContent, Description = "Sessão encerrada. A resposta é a mesma se ela já não existia.")]
-    public async Task<IActionResult> Sair(RefreshRequisicao dados, CancellationToken ct)
-    {
-        await autenticacao.SairAsync(dados.RefreshToken, ct);
-        return NoContent();
-    }
+    [EndpointDescription("O cliente deve apagar o JWT e o refresh token. A API não guarda os tokens nem os cancela: eles valem até vencer.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent, Description = "O cliente já pode apagar os tokens. A resposta é a mesma se o refresh token for inválido.")]
+    // Não há nada para apagar no servidor. A rota continua existindo para não quebrar quem já a usa, e o
+    // corpo da requisição ainda é validado.
+    public IActionResult Sair(RefreshRequisicao dados) => NoContent();
 }

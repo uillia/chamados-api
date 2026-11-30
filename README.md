@@ -15,7 +15,7 @@ Base da API de chamados, com autenticação e gerenciamento de usuários. Há tr
 
 ## Como rodar
 
-É preciso ter o Docker e um banco PostgreSQL que já tenha as [tabelas que a API espera](docs/ARQUITETURA.md#banco-de-dados). **A API não cria tabelas nem o primeiro gestor.** O SDK do .NET não precisa estar instalado.
+É preciso ter o Docker e um banco PostgreSQL que já tenha as [tabela que a API espera](docs/ARQUITETURA.md#banco-de-dados). **A API não cria tabelas nem o [primeiro gestor](#criar-o-primeiro-gestor).** O SDK do .NET não precisa estar instalado.
 
 1. Copie `.env.example` para `.env`.
 2. Preencha `JWT_CHAVE` e os dados do banco (`PGHOST`, `PGDATABASE`, `PGUSER` e `PGPASSWORD`). Para gerar a chave, use `openssl rand -hex 32`.
@@ -32,6 +32,17 @@ No Swagger, o JWT é enviado e renovado automaticamente depois do login.
 
 Para parar, use `docker compose down`. Isso não afeta o banco.
 
+### Criar o primeiro gestor
+
+1. Cadastre a pessoa em `POST /auth/register`.
+2. No banco, mude o perfil dela, trocando o e-mail abaixo:
+
+   ```sql
+   UPDATE usuarios SET perfil = 'ADMIN' WHERE lower(email) = lower('gestor@example.com');
+   ```
+
+No banco, o gestor se chama `ADMIN`. Na API, o perfil dele é `Gestor`. Depois, ele pode mudar o perfil dos outros usuários pela API.
+
 ## Configuração
 
 ### Variáveis do `.env`
@@ -40,7 +51,7 @@ O Docker Compose lê estas variáveis do `.env`. Depois de mudar alguma, repita 
 
 | Variável | Descrição |
 | --- | --- |
-| `JWT_CHAVE` | **Obrigatória.** Chave que assina o JWT, com pelo menos 32 caracteres. Se mudar, os JWTs já emitidos deixam de valer, mas podem ser renovados enquanto a sessão existir |
+| `JWT_CHAVE` | **Obrigatória.** Chave que assina o JWT, com pelo menos 32 caracteres. Se mudar, todos os tokens deixam de valer, e os usuários precisam fazer login de novo |
 | `API_PORTA` | Porta da API nesta máquina. O padrão é 8080 |
 | `PGHOST`, `PGDATABASE`, `PGUSER` e `PGPASSWORD` | **Obrigatórias.** Dados da conexão com o banco |
 | `PGSSLMODE` | Segurança da conexão. O padrão é `require`, que exige criptografia |
@@ -68,7 +79,9 @@ A validade do JWT, de 15 minutos, é fixa em [JwtOpcoes.cs](src/Chamados.Api/Aut
 2. O JWT é enviado em todas as rotas protegidas.
 3. Antes de o JWT expirar, use o refresh token em `POST /auth/refresh` para receber outro. Isso pode ser feito até a sessão terminar, 8 horas depois do login.
 
-A cada requisição com JWT, a API confere no banco a sessão, a situação e o perfil do usuário. Por isso, **logout, desativação e troca de perfil valem já na próxima requisição**.
+A cada requisição com JWT, a API confere no banco a situação e o perfil do usuário. Por isso, **desativação e troca de perfil valem já na próxima requisição**.
+
+Os tokens não ficam no banco. **O logout não cancela os tokens: o cliente precisa apagá-los.** Quem tiver uma cópia do refresh token pode renovar o acesso até a sessão terminar.
 
 Veja como [usar o JWT](docs/API.md#como-usar-o-jwt-de-15-minutos), com um exemplo em JavaScript, e [como as sessões funcionam](docs/ARQUITETURA.md#autenticação-e-sessões).
 
@@ -96,7 +109,7 @@ Os erros seguem o formato Problem Details (`application/problem+json`):
 | Status | Significado |
 | --- | --- |
 | 400 | Dados inválidos |
-| 401 | Login inválido, sessão encerrada ou JWT ausente, inválido ou expirado |
+| 401 | Login ou refresh token inválido, sessão encerrada, usuário desativado ou JWT ausente, inválido ou expirado |
 | 403 | O perfil não permite a ação |
 | 404 | O usuário ou a rota não existe |
 | 409 | E-mail já cadastrado |

@@ -36,16 +36,16 @@ public class UsuariosController(AppDbContext db, ILogger<UsuariosController> log
             .PaginarAsync(filtro, ct);
     }
 
-    // "{id:int}" lê o id da URL e exige um número inteiro. Para /usuarios/abc, a API responde 404.
-    [HttpPatch("{id:int}")]
+    // "{id:long}" lê o id da URL e exige um número inteiro. Para /usuarios/abc, a API responde 404.
+    [HttpPatch("{id:long}")]
     [EndpointSummary("Alterar perfil ou situação")]
-    [EndpointDescription("Só o gestor, exceto na própria conta. A mudança vale já na próxima requisição do usuário. Desativar o usuário encerra as sessões dele.")]
+    [EndpointDescription("Só o gestor, exceto na própria conta. A mudança vale já na próxima requisição do usuário. Ao ser desativado, o usuário perde o acesso. Se for reativado, os tokens dele que ainda estiverem no prazo voltam a valer.")]
     [ProducesResponseType<UsuarioResposta>(StatusCodes.Status200OK, Description = "Usuário alterado.")]
     [RespostaErro(400, Erros.Validacao)]
     [RespostaErro(404, "Usuário não encontrado.")]
     [RespostaErro(422, "O gestor tentou alterar a própria conta.")]
     public async Task<ActionResult<UsuarioResposta>> Alterar(
-        [Description("Identificador do usuário.")] int id, AlterarUsuarioRequisicao dados, CancellationToken ct)
+        [Description("Identificador do usuário.")] long id, AlterarUsuarioRequisicao dados, CancellationToken ct)
     {
         // Evita que o sistema fique sem gestor porque alguém alterou a própria conta.
         if (id == UsuarioId)
@@ -61,12 +61,6 @@ public class UsuariosController(AppDbContext db, ILogger<UsuariosController> log
         usuario.Perfil = dados.Perfil ?? usuario.Perfil;
         usuario.Ativo = dados.Ativo ?? usuario.Ativo;
         await db.SaveChangesAsync(ct);
-
-        // Apaga as sessões para que, se for reativado, o usuário tenha que fazer login de novo.
-        if (!usuario.Ativo)
-            // ExecuteDeleteAsync faz o DELETE direto no banco, sem carregar os registros nem precisar de
-            // SaveChangesAsync.
-            await db.Sessoes.Where(s => s.UsuarioId == id).ExecuteDeleteAsync(ct);
 
         // LOG ESTRUTURADO: {UsuarioId} não é interpolação, pois não há $ antes das aspas. Cada valor vira um
         // campo separado no JSON do log, o que permite buscar, por exemplo, por UsuarioId = 5.

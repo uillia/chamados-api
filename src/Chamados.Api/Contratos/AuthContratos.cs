@@ -46,11 +46,11 @@ public record LoginRequisicao(
     [StringLength(128, ErrorMessage = Mensagens.Tamanho)]
     string Senha);
 
-/// <summary>Identifica a sessão que será renovada ou encerrada.</summary>
+/// <summary>Refresh token usado para renovar o JWT ou sair.</summary>
 /// <param name="RefreshToken">Refresh token recebido no login.</param>
 public record RefreshRequisicao(
     [Required(ErrorMessage = Mensagens.Obrigatorio)]
-    [StringLength(200, ErrorMessage = Mensagens.Tamanho)]
+    [StringLength(2048, ErrorMessage = Mensagens.Tamanho)]
     string RefreshToken);
 
 /// <summary>Tokens da sessão do usuário logado.</summary>

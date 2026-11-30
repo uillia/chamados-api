@@ -28,7 +28,7 @@ flowchart LR
         seguranca[Autenticação e autorização] --> auth[AuthController]
         seguranca --> usuarios[UsuariosController]
         auth --> servico[AutenticacaoServico]
-        seguranca -->|confere a sessão| servico
+        seguranca -->|confere o usuário| servico
         servico --> ef[AppDbContext]
         usuarios --> ef
     end
@@ -37,7 +37,7 @@ flowchart LR
 ```
 
 - **Controllers** definem as rotas e quem pode acessá-las.
-- **`AutenticacaoServico`** cuida do cadastro, do login e das sessões.
+- **`AutenticacaoServico`** cuida do cadastro, do login e da renovação do JWT.
 - **`UsuariosController`** usa o `AppDbContext` diretamente, porque as operações são simples. Não há uma camada de repositórios: o `DbSet` e o `SaveChangesAsync`, do EF Core, fazem esse papel.
 - **Contratos (DTOs)** definem o JSON que entra e sai. Eles ficam separados das entidades para que ninguém escolha o próprio perfil no cadastro e o hash da senha nunca apareça nas respostas.
 - **Injeção de dependência:** as classes recebem pelo construtor aquilo de que precisam. Os serviços são registrados no `Program.cs`.
@@ -51,11 +51,11 @@ chamados-api/
 │   ├── appsettings.json        configurações que não são segredo
 │   ├── Dominio/
 │   │   ├── Usuario.cs          entidade da tabela usuarios
-│   │   ├── Sessao.cs           entidade da tabela sessoes
 │   │   ├── Enums.cs            perfis de acesso
 │   │   └── Erros.cs            exceções esperadas
 │   ├── Dados/
-│   │   ├── AppDbContext.cs         tabelas, tamanhos, índices e relacionamentos
+│   │   ├── AppDbContext.cs         tabela e tamanhos das colunas
+│   │   ├── ConversorPerfil.cs      converte os perfis entre a API e o banco
 │   │   └── ConexaoPostgres.cs      monta a conexão com o banco
 │   ├── Contratos/              JSON de entrada e saída, validação e paginação
 │   ├── Controllers/
@@ -63,9 +63,9 @@ chamados-api/
 │   │   ├── AuthController.cs       rotas /auth
 │   │   └── UsuariosController.cs   rotas /usuarios
 │   ├── Autenticacao/
-│   │   ├── AutenticacaoServico.cs     cadastro, login, renovação e logout
-│   │   ├── TokenServico.cs            gera o JWT e o refresh token
-│   │   ├── ConfiguracaoJwtBearer.cs   valida o JWT e confere a sessão
+│   │   ├── AutenticacaoServico.cs     cadastro, login e renovação
+│   │   ├── TokenServico.cs            gera o JWT e o refresh token e valida o refresh
+│   │   ├── ConfiguracaoJwtBearer.cs   valida o JWT e confere a sessão e o usuário
 │   │   └── JwtOpcoes.cs               opções do JWT
 │   ├── Infra/                  erros e documentação OpenAPI
 │   └── wwwroot/
@@ -91,7 +91,7 @@ Cada requisição passa pelas etapas abaixo, na ordem definida no `Program.cs`:
 | 2. Tratamento de exceções | Transforma as exceções das próximas etapas em Problem Details |
 | 3. Páginas de status | Inclui um corpo nos erros que viriam vazios |
 | 4. Arquivos e Swagger | Entrega a página do Swagger e seus arquivos, sem passar pelas próximas etapas |
-| 5. Autenticação | Se houver um JWT, valida o token e confere a sessão no banco |
+| 5. Autenticação | Se houver um JWT, valida o token e o prazo da sessão e consulta o usuário no banco |
 | 6. Autorização | Verifica se a rota exige login ou um perfil específico. Pode responder 401 ou 403 |
 | 7. Controller | Valida os dados (400) e executa a ação |
 
@@ -105,8 +105,8 @@ Há dois tipos de token:
 | --- | --- | --- |
 | **Para que serve** | Acessar as rotas protegidas | Renovar o JWT e sair |
 | **Validade** | 15 minutos, sem tolerância | A mesma da sessão: 8 horas por padrão |
-| **O que é** | Dados do usuário assinados com HMAC-SHA256 | 256 bits aleatórios |
-| **No banco** | Não é salvo | Só o hash SHA-256 |
+| **O que é** | JWT com os dados do usuário | JWT com o id do usuário e outro público (`aud`) |
+| **No banco** | Não é salvo | Não é salvo |
 
 ```mermaid
 sequenceDiagram
@@ -114,16 +114,16 @@ sequenceDiagram
     participant A as API
     participant B as Banco
     C->>A: POST /auth/login (e-mail e senha)
-    A->>B: Busca o usuário e cria a sessão
+    A->>B: Busca o usuário
     A-->>C: JWT (15 min) + refresh token
     C->>A: GET /usuarios (JWT)
-    A->>B: A sessão ainda vale? Qual é o perfil?
+    A->>B: O usuário está ativo? Qual é o perfil?
     A-->>C: 200
     Note over C,A: 15 minutos depois da emissão do JWT
     C->>A: GET /usuarios (mesmo JWT)
     A-->>C: 401, codigo = token_expirado
     C->>A: POST /auth/refresh (refresh token)
-    A->>B: A sessão ainda vale?
+    A->>B: O usuário está ativo?
     A-->>C: Novo JWT (15 min)
 ```
 
@@ -132,19 +132,23 @@ sequenceDiagram
 A API confere, nesta ordem:
 
 1. **O token:** assinatura, algoritmo, emissor, público e validade.
-2. **A sessão:** ela precisa existir no banco, estar no prazo e ser do usuário do token, que precisa estar ativo.
-3. **O perfil:** o do banco substitui o que está no token.
+2. **A sessão:** a data em `sessao_exp` não pode ter passado.
+3. **O usuário:** ele precisa existir no banco e estar ativo.
+4. **O perfil:** o do banco substitui o que está no token.
 
-A etapa 2 acrescenta uma consulta ao banco em cada requisição com JWT. Em troca, as mudanças valem já na próxima requisição:
+As etapas 3 e 4 usam a mesma consulta ao banco em cada requisição com JWT. Com isso, algumas mudanças valem já na próxima requisição:
 
 | Ação | Efeito na próxima requisição |
 | --- | --- |
-| Logout | Os JWTs daquela sessão param de funcionar. As outras sessões do usuário continuam |
-| Desativar o usuário | Todas as sessões dele são apagadas. Se for reativado, precisa fazer login de novo |
+| Logout | Nenhum. O cliente precisa apagar os tokens, que valem até vencer |
+| Desativar o usuário | Ele perde o acesso. Se for reativado, os tokens dele que ainda estiverem no prazo voltam a valer |
 | Mudar o perfil | O novo perfil vale mesmo com um JWT antigo |
+
+**O logout não cancela os tokens** porque eles não ficam no banco. Quem tiver uma cópia do refresh token pode renovar o acesso até a sessão terminar. Para cancelar os tokens no logout, seria preciso guardar as sessões, por exemplo, em uma tabela.
 
 ### Proteções
 
+- **Tipos de token:** os dois usam a mesma chave, mas têm públicos diferentes. Por isso, um não pode ser usado no lugar do outro.
 - **Senhas:** são salvas como hash, com o `PasswordHasher` do ASP.NET Core, que usa um salt aleatório para cada senha.
 - **E-mails cadastrados:** o login responde com a mesma mensagem se o e-mail não existir, a senha estiver errada ou o usuário estiver desativado. Quando o e-mail não existe, a API verifica um hash fictício para dificultar a descoberta pelo tempo de resposta. O cadastro, porém, informa quando um e-mail já existe (409).
 - **Perfil no cadastro:** todo cadastro cria um `Solicitante`. Um campo `perfil` enviado pelo cliente é ignorado.
@@ -163,63 +167,33 @@ O gestor não pode alterar a própria conta, para não perder o acesso por engan
 
 ## Banco de dados
 
-Esta é a estrutura que a API espera encontrar. Ela não cria nem altera as tabelas.
-
-```mermaid
-erDiagram
-    usuarios ||--o{ sessoes : possui
-    usuarios {
-        integer id PK
-        varchar nome
-        varchar email UK
-        varchar senha_hash
-        varchar perfil
-        boolean ativo
-    }
-    sessoes {
-        uuid id PK
-        integer usuario_id FK
-        varchar token_hash UK
-        timestamptz criado_em
-        timestamptz expira_em
-    }
-```
-
-Nenhuma coluna aceita nulo. As datas estão em UTC.
-
-### Tabela `usuarios`
+A API usa só a tabela `usuarios`, que já precisa existir. **Ela não cria nem altera tabelas.** As outras tabelas do banco ainda não são usadas.
 
 | Coluna | Tipo | Descrição |
 | --- | --- | --- |
-| `id` | `integer` | Chave primária, gerada pelo banco |
-| `nome` | `varchar(120)` | Nome completo |
-| `email` | `varchar(200)` | Salvo em minúsculas, com índice único (`ix_usuarios_email`) |
-| `senha_hash` | `varchar(500)` | Hash da senha |
-| `perfil` | `varchar(20)` | `Solicitante`, `Tecnico` ou `Gestor`, salvo como texto |
+| `id` | `bigint` | Chave primária, gerada pelo banco |
+| `nome` | `varchar(150)` | Nome completo. O cadastro pela API aceita até 120 caracteres |
+| `email` | `varchar(254)` | Índice único em `lower(email)` (`uq_usuarios_email`). A API salva em minúsculas e aceita até 200 caracteres |
+| `senha_hash` | `varchar(255)` | Hash da senha |
+| `perfil` | `varchar(20)` | `SOLICITANTE`, `TECNICO` ou `ADMIN` |
 | `ativo` | `boolean` | `false` se o usuário estiver desativado |
 
-Os usuários não são apagados pela API, só desativados. O índice único impede e-mails repetidos mesmo em cadastros simultâneos.
+Nenhuma coluna aceita nulo. Os usuários não são apagados pela API, só desativados. O índice único impede e-mails repetidos mesmo em cadastros simultâneos.
 
-### Tabela `sessoes`
+O [ConversorPerfil.cs](../src/Chamados.Api/Dados/ConversorPerfil.cs) converte os perfis:
 
-| Coluna | Tipo | Descrição |
-| --- | --- | --- |
-| `id` | `uuid` | Chave primária (UUID v7), gerada pela API |
-| `usuario_id` | `integer` | Usuário da sessão, com índice (`ix_sessoes_usuario_id`) |
-| `token_hash` | `varchar(64)` | Hash do refresh token, com índice único (`ix_sessoes_token_hash`) |
-| `criado_em` | `timestamptz` | Data do login |
-| `expira_em` | `timestamptz` | Data em que a sessão deixa de valer |
-
-- Cada login cria uma linha. O logout apaga a linha daquela sessão.
-- Se um usuário for apagado diretamente no banco, as sessões dele também são apagadas (`ON DELETE CASCADE`).
-- As sessões vencidas de um usuário são apagadas quando ele faz login de novo. Até lá, continuam na tabela, mas não dão acesso.
+| Na API | No banco |
+| --- | --- |
+| `Solicitante` | `SOLICITANTE` |
+| `Tecnico` | `TECNICO` |
+| `Gestor` | `ADMIN` |
 
 ## O que acontece ao iniciar
 
 1. A API confere as opções do JWT.
 2. Começa a receber requisições.
 
-Ao iniciar, **a API não acessa o banco nem cria tabelas ou usuários**. As tabelas descritas acima já precisam existir. Para verificar a conexão, use `/health/ready`, que não confere a estrutura das tabelas.
+Ao iniciar, **a API não acessa o banco nem cria tabelas ou usuários**. A tabela descrita acima já precisa existir. Para verificar a conexão, use `/health/ready`, que não confere a estrutura da tabela.
 
 ## Tratamento de erros
 
@@ -258,11 +232,11 @@ No PowerShell, troque `grep` por `Select-String`.
 
 ## Testes
 
-Os testes de integração executam a API inteira na memória e usam um PostgreSQL de verdade. Cada execução cria um banco temporário, com as tabelas do `AppDbContext` e um gestor, e o apaga no final. Por isso, **os testes não verificam se o banco de produção tem a estrutura esperada**.
+Os testes de integração executam a API inteira na memória e usam um PostgreSQL de verdade. Cada execução cria um banco temporário, com um gestor e uma cópia da tabela `usuarios` do banco de produção, e o apaga no final. **Se a tabela mudar em produção, atualize também a cópia, em `ApiFabrica.cs`.** Nos testes, os ids começam em 3 bilhões, para detectar o uso de `int` no lugar de `long`.
 
 | Arquivo | O que testa |
 | --- | --- |
-| `AuthTestes.cs` | Cadastro, login, validade do JWT, renovação, logout, desativação, troca de perfil e rotas públicas |
+| `AuthTestes.cs` | Cadastro, login, validade e tipos de token, renovação, logout, desativação, perfis no banco, troca de perfil e rotas públicas |
 | `UsuariosTestes.cs` | Permissões, filtros, paginação, validação e erros das rotas de usuários |
 | `DocumentacaoTestes.cs` | Se o OpenAPI descreve todas as rotas, respostas, parâmetros e campos |
 | `ApiFabrica.cs` e `ClienteApi.cs` | Código de apoio: iniciam a API, criam usuários e enviam requisições |
@@ -279,5 +253,5 @@ A API ainda não tem:
 - limite de tentativas de login;
 - confirmação de e-mail, troca ou recuperação de senha;
 - troca do refresh token a cada renovação: ele continua o mesmo durante toda a sessão;
-- limpeza automática das sessões vencidas de quem não volta a fazer login;
+- cancelamento dos tokens no logout;
 - configuração de CORS, necessária para que um site em outro endereço acesse a API pelo navegador.

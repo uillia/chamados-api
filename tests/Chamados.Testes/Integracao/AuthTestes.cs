@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using Chamados.Api.Autenticacao;
 using Chamados.Api.Contratos;
+using Chamados.Api.Dados;
 using Chamados.Api.Dominio;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -129,30 +131,111 @@ public class AuthTestes(ApiFabrica api)
             HttpMethod.Get, rota, $"{partes[0]}.{partes[1]}.{assinaturaFalsa}");
         await adulterado.LerProblemaAsync(HttpStatusCode.Unauthorized);
 
-        // O refresh token não serve para acessar a API.
+        // O refresh token também é um JWT assinado pela API, mas não serve para acessar as rotas.
         var comRefresh = await http.EnviarComTokenAsync(HttpMethod.Get, rota, tokens.RefreshToken);
         await comRefresh.LerProblemaAsync(HttpStatusCode.Unauthorized);
     }
 
+    // Este teste registra um limite conhecido: sem uma tabela de sessões, a API não tem como cancelar tokens.
     [Fact]
-    public async Task Logout_bloqueia_o_jwt_na_hora_sem_afetar_outra_sessao()
+    public async Task Logout_responde_204_mas_os_tokens_valem_ate_vencer()
     {
         var http = api.CreateClient();
         var cliente = await api.EntrarComoGestorAsync();
-        var outroDispositivo = await api.EntrarComoGestorAsync();
-        var tokens = cliente.Tokens;
+        var refreshToken = cliente.Tokens.RefreshToken;
 
-        var saida = await http.PostAsJsonAsync("/auth/logout", new { refreshToken = tokens.RefreshToken }, Ct);
+        var saida = await http.PostAsJsonAsync("/auth/logout", new { refreshToken }, Ct);
         Assert.Equal(HttpStatusCode.NoContent, saida.StatusCode);
 
-        // O JWT ainda está no prazo, mas a sessão dele não existe mais.
-        var problema = await (await cliente.GetAsync("/usuarios")).LerProblemaAsync(HttpStatusCode.Unauthorized);
-        Assert.Equal("sessao_encerrada", problema.GetProperty("codigo").GetString());
-        Assert.Equal(HttpStatusCode.OK, (await outroDispositivo.GetAsync("/usuarios")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await cliente.GetAsync("/usuarios")).StatusCode);
+        var renovacao = await http.PostAsJsonAsync("/auth/refresh", new { refreshToken }, Ct);
+        await renovacao.LerAsync<TokenResposta>();
+    }
 
-        var renovacao = await http.PostAsJsonAsync(
+    [Fact]
+    public async Task Refresh_mantem_o_fim_da_sessao_e_o_refresh_token()
+    {
+        var tokens = (await api.EntrarComoGestorAsync()).Tokens;
+        // A sessão dura 8 horas. A margem cobre o tempo de execução do teste.
+        Assert.InRange(
+            tokens.SessaoExpiraEm, DateTime.UtcNow.AddHours(8).AddMinutes(-1), DateTime.UtcNow.AddHours(8));
+
+        var renovacao = await api.CreateClient().PostAsJsonAsync(
             "/auth/refresh", new { refreshToken = tokens.RefreshToken }, Ct);
-        await renovacao.LerProblemaAsync(HttpStatusCode.Unauthorized);
+
+        var novos = await renovacao.LerAsync<TokenResposta>();
+        Assert.Equal(tokens.SessaoExpiraEm, novos.SessaoExpiraEm);
+        Assert.Equal(tokens.RefreshToken, novos.RefreshToken);
+    }
+
+    [Fact]
+    public async Task Refresh_recusa_token_vencido_adulterado_ou_de_outro_tipo()
+    {
+        var http = api.CreateClient();
+        var cliente = await api.EntrarComoGestorAsync();
+        var partes = cliente.Tokens.RefreshToken.Split('.');
+        var vencido = CriarTokenServico(TimeSpan.FromHours(9))
+            .EmitirRefreshToken(UsuarioDe(cliente), DateTime.UtcNow.AddSeconds(-2));
+
+        string[] invalidos =
+        [
+            vencido,
+            $"{partes[0]}.{partes[1]}.{new string('A', partes[2].Length)}",
+            // O JWT de 15 minutos não serve para renovar.
+            cliente.Tokens.Token,
+            "texto-qualquer",
+        ];
+
+        foreach (var refreshToken in invalidos)
+        {
+            var resposta = await http.PostAsJsonAsync("/auth/refresh", new { refreshToken }, Ct);
+            await resposta.LerProblemaAsync(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    [Fact]
+    public async Task Jwt_no_prazo_e_recusado_depois_do_fim_da_sessao()
+    {
+        var cliente = await api.EntrarComoGestorAsync();
+        var jwt = CriarTokenServico(TimeSpan.FromMinutes(1))
+            .EmitirJwt(UsuarioDe(cliente), DateTime.UtcNow.AddSeconds(-2));
+
+        var resposta = await api.CreateClient().EnviarComTokenAsync(HttpMethod.Get, "/usuarios", jwt);
+
+        var problema = await resposta.LerProblemaAsync(HttpStatusCode.Unauthorized);
+        Assert.Equal("sessao_encerrada", problema.GetProperty("codigo").GetString());
+    }
+
+    [Theory]
+    [InlineData(Perfil.Solicitante, "SOLICITANTE")]
+    [InlineData(Perfil.Tecnico, "TECNICO")]
+    [InlineData(Perfil.Gestor, "ADMIN")]
+    public async Task Perfil_e_gravado_com_o_nome_usado_no_banco(Perfil perfil, string esperado)
+    {
+        var usuario = await api.CriarUsuarioAsync(perfil);
+
+        await using var escopo = api.Services.CreateAsyncScope();
+        var db = escopo.ServiceProvider.GetRequiredService<AppDbContext>();
+        // SqlQuery transforma {usuario.UsuarioId} em um parâmetro, o que evita SQL injection.
+        var gravado = await db.Database
+            .SqlQuery<string>($"SELECT perfil AS \"Value\" FROM usuarios WHERE id = {usuario.UsuarioId}")
+            .SingleAsync(Ct);
+
+        Assert.Equal(esperado, gravado);
+    }
+
+    [Fact]
+    public async Task Login_encontra_email_gravado_com_maiusculas()
+    {
+        var usuario = await api.CriarUsuarioAsync(Perfil.Solicitante);
+        var email = new JsonWebToken(usuario.Tokens.Token).GetClaim(ClaimsJwt.Email).Value;
+
+        // Simula um usuário gravado por outro sistema, sem passar pela API.
+        await using (var escopo = api.Services.CreateAsyncScope())
+            await escopo.ServiceProvider.GetRequiredService<AppDbContext>().Database
+                .ExecuteSqlAsync($"UPDATE usuarios SET email = upper(email) WHERE id = {usuario.UsuarioId}", Ct);
+
+        Assert.Equal(usuario.UsuarioId, (await api.EntrarAsync(email)).UsuarioId);
     }
 
     [Fact]
@@ -177,10 +260,11 @@ public class AuthTestes(ApiFabrica api)
         var login = await http.PostAsJsonAsync("/auth/login", new { email, senha = ApiFabrica.Senha }, Ct);
         await login.LerProblemaAsync(HttpStatusCode.Unauthorized);
 
-        // Reativar o usuário não devolve o acesso aos tokens antigos.
+        // Como os tokens não ficam no banco, reativar o usuário faz os que estão no prazo voltarem a valer.
+        // O 403 mostra que o JWT foi aceito: o que falta ao solicitante é permissão.
         await (await gestor.PatchAsync($"/usuarios/{usuario.UsuarioId}", new { ativo = true }))
             .LerAsync<UsuarioResposta>();
-        await (await usuario.GetAsync("/usuarios")).LerProblemaAsync(HttpStatusCode.Unauthorized);
+        await (await usuario.GetAsync("/usuarios")).LerProblemaAsync(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -214,14 +298,15 @@ public class AuthTestes(ApiFabrica api)
         Assert.Equal("Tecnico", jwt.GetClaim(ClaimsJwt.Perfil).Value);
     }
 
-    /// <summary>Usa a sessão real do cliente, porque a API a confere no banco.</summary>
-    private string EmitirNoPassado(ClienteApi cliente, TimeSpan idade)
-    {
-        var sessaoId = Guid.Parse(new JsonWebToken(cliente.Tokens.Token).GetClaim(ClaimsJwt.SessaoId).Value);
-        var opcoes = api.Services.GetRequiredService<IOptions<JwtOpcoes>>();
-        var usuario = new Usuario { Id = cliente.UsuarioId, Nome = "Teste", Email = "teste@example.com" };
-        return new TokenServico(opcoes, new RelogioAtrasado(idade)).EmitirJwt(usuario, sessaoId);
-    }
+    private string EmitirNoPassado(ClienteApi cliente, TimeSpan idade) =>
+        CriarTokenServico(idade).EmitirJwt(UsuarioDe(cliente), cliente.Tokens.SessaoExpiraEm);
+
+    /// <summary>Usa a chave real da API, mas com o relógio atrasado.</summary>
+    private TokenServico CriarTokenServico(TimeSpan atraso) =>
+        new(api.Services.GetRequiredService<IOptions<JwtOpcoes>>(), new RelogioAtrasado(atraso));
+
+    private static Usuario UsuarioDe(ClienteApi cliente) =>
+        new() { Id = cliente.UsuarioId, Nome = "Teste", Email = "teste@example.com" };
 
     // Objeto usado no lugar do real durante um teste (test double). Ele faz o TokenServico "voltar no
     // tempo" e gerar um JWT antigo, sem esperar 15 minutos. Isso é possível porque TokenServico recebe o

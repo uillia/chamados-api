@@ -6,7 +6,8 @@ public class Usuario
 {
     // "{ get; set; }" cria uma PROPRIEDADE, que pode ser lida (get) e alterada (set).
     // Pelo nome "Id", o EF Core sabe que esta é a chave primária. O valor é gerado pelo banco.
-    public int Id { get; set; }
+    // "long" é um inteiro de 64 bits e corresponde ao bigint do PostgreSQL.
+    public long Id { get; set; }
     // "required" obriga quem cria o objeto a preencher a propriedade: new Usuario { Nome = ..., Email = ... }.
     // Se ela for esquecida, o código não compila.
     public required string Nome { get; set; }

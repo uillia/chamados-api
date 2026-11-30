@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text;
 using Chamados.Api.Dominio;
 using Microsoft.Extensions.Options;
@@ -16,9 +15,12 @@ public static class ClaimsJwt
     public const string UsuarioId = JwtRegisteredClaimNames.Sub;
     public const string Nome = JwtRegisteredClaimNames.Name;
     public const string Email = JwtRegisteredClaimNames.Email;
-    public const string SessaoId = JwtRegisteredClaimNames.Sid;
+    public const string SessaoExpiraEm = "sessao_exp";
     public const string Perfil = "perfil";
 }
+
+/// <summary>Dados de um refresh token válido.</summary>
+public record DadosRefresh(long UsuarioId, DateTime SessaoExpiraEm);
 
 // CONSTRUTOR PRIMÁRIO: "opcoes" e "relogio" chegam por injeção de dependência e podem ser usados na
 // classe toda. Este serviço é Singleton, o que é seguro porque não guarda dados de cada usuário.
@@ -26,43 +28,82 @@ public class TokenServico(IOptions<JwtOpcoes> opcoes, TimeProvider relogio)
 {
     private readonly JsonWebTokenHandler _handler = new();
 
-    /// <summary>Emite o JWT com os dados do usuário dono da sessão.</summary>
-    public string EmitirJwt(Usuario usuario, Guid sessaoId)
+    /// <summary>Emite o JWT de 15 minutos, com os dados do usuário e a data em que a sessão termina.</summary>
+    public string EmitirJwt(Usuario usuario, DateTime sessaoExpiraEm)
     {
-        var jwt = opcoes.Value;
         var agora = relogio.GetUtcNow().UtcDateTime;
 
-        return _handler.CreateToken(new SecurityTokenDescriptor
+        return Emitir(opcoes.Value.Audiencia, agora, agora + JwtOpcoes.Validade,
+        [
+            new Claim(ClaimsJwt.UsuarioId, usuario.Id.ToString()),
+            new Claim(ClaimsJwt.Nome, usuario.Nome),
+            new Claim(ClaimsJwt.Email, usuario.Email),
+            new Claim(ClaimsJwt.Perfil, usuario.Perfil.ToString()),
+            // Impede que um JWT renovado perto do fim da sessão continue valendo depois dela.
+            new Claim(
+                ClaimsJwt.SessaoExpiraEm, EpochTime.GetIntDate(sessaoExpiraEm).ToString(), ClaimValueTypes.Integer64),
+        ]);
+    }
+
+    /// <summary>
+    /// Emite o refresh token, que também é um JWT e vale até o fim da sessão. Como ele não fica no banco,
+    /// não dá para cancelá-lo antes do prazo.
+    /// </summary>
+    public string EmitirRefreshToken(Usuario usuario, DateTime sessaoExpiraEm) =>
+        Emitir(AudienciaRefresh(opcoes.Value), relogio.GetUtcNow().UtcDateTime, sessaoExpiraEm,
+            [new Claim(ClaimsJwt.UsuarioId, usuario.Id.ToString())]);
+
+    /// <summary>Retorna os dados do refresh token, ou nulo se ele for inválido ou estiver vencido.</summary>
+    public async Task<DadosRefresh?> LerRefreshTokenAsync(string refreshToken)
+    {
+        var resultado = await _handler.ValidateTokenAsync(
+            refreshToken, CriarValidacao(opcoes.Value, AudienciaRefresh(opcoes.Value)));
+
+        // "is JsonWebToken jwt" verifica o tipo e guarda o token na variável "jwt".
+        return resultado.IsValid && resultado.SecurityToken is JsonWebToken jwt &&
+               long.TryParse(jwt.Subject, out var usuarioId)
+            ? new DadosRefresh(usuarioId, jwt.ValidTo)
+            : null;
+    }
+
+    /// <summary>Regras para aceitar um token. São as mesmas para os dois tipos: só o público muda.</summary>
+    public static TokenValidationParameters CriarValidacao(JwtOpcoes jwt, string audiencia) => new()
+    {
+        // Um token só é aceito se tiver sido emitido por esta API (issuer) e para este uso (audience), se a
+        // assinatura estiver correta e se ainda estiver no prazo.
+        ValidIssuer = jwt.Emissor,
+        ValidAudience = audiencia,
+        IssuerSigningKey = CriarChave(jwt),
+        ValidateIssuerSigningKey = true,
+        // Aceita só o algoritmo que a API usa para assinar. Isso evita que alguém escolha outro, em um tipo de
+        // ataque conhecido como "confusão de algoritmos".
+        ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+        RequireExpirationTime = true,
+        ValidateLifetime = true,
+        // O padrão é 5 minutos de tolerância. Com ele, o token de 15 minutos valeria 20.
+        ClockSkew = TimeSpan.Zero,
+    };
+
+    private string Emitir(string audiencia, DateTime agora, DateTime expiraEm, IEnumerable<Claim> claims) =>
+        _handler.CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = jwt.Emissor,
-            Audience = jwt.Audiencia,
+            Issuer = opcoes.Value.Emissor,
+            Audience = audiencia,
             IssuedAt = agora,
             NotBefore = agora,
-            Expires = agora + JwtOpcoes.Validade,
+            Expires = expiraEm,
+            // "[.. claims, x]" cria uma lista com todas as claims recebidas e mais uma. Jti é o id único do token.
             Subject = new ClaimsIdentity(
-            [
-                new Claim(ClaimsJwt.UsuarioId, usuario.Id.ToString()),
-                new Claim(ClaimsJwt.Nome, usuario.Nome),
-                new Claim(ClaimsJwt.Email, usuario.Email),
-                new Claim(ClaimsJwt.Perfil, usuario.Perfil.ToString()),
-                new Claim(ClaimsJwt.SessaoId, sessaoId.ToString()),
-                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-            ]),
+                [.. claims, new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())]),
             // HMAC-SHA256 é um algoritmo simétrico: usa a MESMA chave para assinar e conferir. Quem tiver essa
             // chave pode criar tokens que passam na verificação da assinatura. Por isso, ela fica em uma variável
             // de ambiente, e não no código.
-            SigningCredentials = new SigningCredentials(CriarChave(jwt), SecurityAlgorithms.HmacSha256),
+            SigningCredentials = new SigningCredentials(CriarChave(opcoes.Value), SecurityAlgorithms.HmacSha256),
         });
-    }
 
-    public static SymmetricSecurityKey CriarChave(JwtOpcoes jwt) => new(Encoding.UTF8.GetBytes(jwt.Chave));
+    // Os dois tokens usam a mesma chave. Com públicos (audiences) diferentes, o refresh token não é aceito
+    // nas rotas protegidas, e o JWT de 15 minutos não serve para renovar.
+    private static string AudienciaRefresh(JwtOpcoes jwt) => $"{jwt.Audiencia}:refresh";
 
-    // RandomNumberGenerator gera valores seguros para criptografia. Não use a classe Random em tokens e
-    // senhas, porque os valores dela podem ser previstos. Base64Url converte os bytes em texto que pode
-    // ser usado em URLs.
-    public static string GerarRefreshToken() => Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
-
-    /// <summary>SHA-256 basta aqui: o token tem 256 bits aleatórios, ao contrário de uma senha.</summary>
-    public static string CalcularHash(string refreshToken) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(refreshToken)));
+    private static SymmetricSecurityKey CriarChave(JwtOpcoes jwt) => new(Encoding.UTF8.GetBytes(jwt.Chave));
 }

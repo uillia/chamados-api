@@ -14,5 +14,5 @@ public abstract class ApiController : ControllerBase
     // O "!" avisa ao compilador que o valor não será nulo: as rotas que usam UsuarioId exigem login, e a API só
     // aceita um JWT que tenha o id (veja ConfiguracaoJwtBearer.cs).
     /// <summary>Id do usuário logado, lido do JWT já validado.</summary>
-    protected int UsuarioId => int.Parse(User.FindFirst(ClaimsJwt.UsuarioId)!.Value);
+    protected long UsuarioId => long.Parse(User.FindFirst(ClaimsJwt.UsuarioId)!.Value);
 }

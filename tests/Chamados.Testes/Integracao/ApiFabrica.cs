@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -22,13 +24,28 @@ namespace Chamados.Testes.Integracao;
 // índices e transações funcionem como em produção.
 // IAsyncLifetime permite preparar (InitializeAsync) e limpar (DisposeAsync) de forma assíncrona.
 /// <summary>
-/// Sobe a API inteira sobre um PostgreSQL real, com as tabelas criadas a partir do AppDbContext.
+/// Sobe a API inteira sobre um PostgreSQL real, com a mesma tabela de usuários do banco de produção.
 /// Cada execução cria um banco com nome único e o apaga no final.
 /// </summary>
 public class ApiFabrica : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string Senha = "senha-de-teste";
     private const string EmailGestor = "gestor.inicial@example.com";
+
+    // Cópia da tabela do banco de produção (Neon). Se ela mudar lá, atualize aqui também. A única diferença
+    // é que os ids começam acima do limite do int, para os testes falharem se a API não usar long.
+    private const string CriarTabela = """
+        CREATE TABLE usuarios (
+            id         bigint GENERATED ALWAYS AS IDENTITY (START WITH 3000000000) PRIMARY KEY,
+            nome       varchar(150) NOT NULL,
+            email      varchar(254) NOT NULL,
+            senha_hash varchar(255) NOT NULL,
+            perfil     varchar(20)  NOT NULL,
+            ativo      boolean      NOT NULL DEFAULT true,
+            CONSTRAINT usuarios_perfil_check CHECK (perfil IN ('SOLICITANTE', 'TECNICO', 'ADMIN'))
+        );
+        CREATE UNIQUE INDEX uq_usuarios_email ON usuarios (lower(email));
+        """;
 
     private readonly string _conexao = CriarConexao();
 
@@ -46,8 +63,11 @@ public class ApiFabrica : WebApplicationFactory<Program>, IAsyncLifetime
         await using var escopo = Services.CreateAsyncScope();
         var db = escopo.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        // A API não cria nada ao iniciar. Por isso, os testes criam o banco temporário, as tabelas e o gestor.
-        await db.Database.EnsureCreatedAsync();
+        // A API não cria nada ao iniciar. Por isso, os testes criam o banco temporário, a tabela e o gestor.
+        // CreateAsync cria só o banco, sem tabelas. EnsureCreatedAsync criaria as tabelas a partir do
+        // AppDbContext e esconderia diferenças em relação ao banco de produção.
+        await db.GetService<IRelationalDatabaseCreator>().CreateAsync();
+        await db.Database.ExecuteSqlRawAsync(CriarTabela);
 
         var hasher = escopo.ServiceProvider.GetRequiredService<IPasswordHasher<Usuario>>();
         var gestor = new Usuario { Nome = "Gestor", Email = EmailGestor, Perfil = Perfil.Gestor };

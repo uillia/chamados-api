@@ -40,7 +40,7 @@ public record AlterarUsuarioRequisicao(
 /// <param name="Email">E-mail em letras minúsculas.</param>
 /// <param name="Perfil">Perfil de acesso.</param>
 /// <param name="Ativo">Usuários desativados não podem entrar nem renovar o JWT.</param>
-public record UsuarioResposta(int Id, string Nome, string Email, Perfil Perfil, bool Ativo)
+public record UsuarioResposta(long Id, string Nome, string Email, Perfil Perfil, bool Ativo)
 {
     // PROJEÇÃO: define como transformar um Usuario em UsuarioResposta.
     // Uma Func<...> é código pronto para rodar. Já uma Expression<Func<...>> guarda a estrutura do código,

@@ -19,11 +19,11 @@ public sealed class ClienteApi
     {
         _http = http;
         Tokens = tokens;
-        UsuarioId = int.Parse(new JsonWebToken(tokens.Token).Subject);
+        UsuarioId = long.Parse(new JsonWebToken(tokens.Token).Subject);
     }
 
     public TokenResposta Tokens { get; }
-    public int UsuarioId { get; }
+    public long UsuarioId { get; }
 
     public static async Task<ClienteApi> EntrarAsync(HttpClient http, string email, string senha)
     {

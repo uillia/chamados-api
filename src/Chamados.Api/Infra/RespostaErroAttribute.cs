@@ -21,6 +21,6 @@ public sealed class RespostaErroAttribute : ProducesResponseTypeAttribute
 public static class Erros
 {
     public const string Validacao = "Dados inválidos. O campo errors mostra o que corrigir.";
-    public const string Jwt = "JWT ausente, inválido ou expirado, ou sessão encerrada. Se codigo for token_expirado, renove em /auth/refresh. Nos outros casos, faça login.";
+    public const string Jwt = "JWT ausente, inválido ou expirado, sessão encerrada ou usuário desativado. Se codigo for token_expirado, renove em /auth/refresh. Nos outros casos, faça login.";
     public const string Perfil = "O perfil do usuário logado não permite esta ação.";
 }

@@ -72,7 +72,7 @@ public class TratadorDeErros(IProblemDetailsService problemas, ILogger<TratadorD
         }
         else if (contexto.HttpContext.Items.ContainsKey(ConfiguracaoJwtBearer.ItemSessaoEncerrada))
         {
-            problema.Detail = "A sessão foi encerrada ou o usuário foi desativado. Faça login em POST /auth/login.";
+            problema.Detail = "A sessão terminou ou o usuário foi desativado. Faça login em POST /auth/login.";
             problema.Extensions["codigo"] = ConfiguracaoJwtBearer.ItemSessaoEncerrada;
         }
         else

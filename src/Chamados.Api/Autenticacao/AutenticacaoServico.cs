@@ -13,7 +13,8 @@ namespace Chamados.Api.Autenticacao;
 //
 // Ele usa dois tipos de token:
 //   JWT:           vale 15 minutos e é enviado em todas as chamadas às rotas protegidas.
-//   Refresh token: vale até 8 horas e só é enviado para renovar o JWT ou sair.
+//   Refresh token: vale até o fim da sessão (8 horas, por padrão) e só é enviado para renovar o JWT ou sair.
+// Nenhum dos dois fica no banco: a API confia na assinatura. Por isso, o logout não consegue cancelá-los.
 public class AutenticacaoServico(
     AppDbContext db,
     IPasswordHasher<Usuario> hasher,
@@ -22,6 +23,9 @@ public class AutenticacaoServico(
     TimeProvider relogio,
     ILogger<AutenticacaoServico> logger)
 {
+    private const string SessaoInvalida =
+        "Sessão expirada ou inválida, ou usuário desativado. Faça login novamente.";
+
     // Usado quando o e-mail não existe, para que a resposta leve o mesmo tempo
     // e não revele quais e-mails estão cadastrados.
     private static readonly Usuario UsuarioFicticio = new() { Nome = "", Email = "" };
@@ -63,7 +67,9 @@ public class AutenticacaoServico(
         var email = Usuario.NormalizarEmail(dados.Email);
         // SingleOrDefaultAsync retorna o único resultado ou nulo, se não houver nenhum. Se houver mais de um,
         // lança uma exceção. Já FirstOrDefaultAsync retorna o primeiro, mesmo que existam outros.
-        var usuario = await db.Usuarios.SingleOrDefaultAsync(u => u.Email == email, ct);
+        // ToLower vira lower(email) no SQL: usa o índice único do banco e também encontra e-mails que outro
+        // sistema tenha gravado com maiúsculas.
+        var usuario = await db.Usuarios.SingleOrDefaultAsync(u => u.Email.ToLower() == email, ct);
 
         var resultado = hasher.VerifyHashedPassword(
             // "usuario?.SenhaHash" resulta em nulo se o usuário for nulo, em vez de causar um erro. Nesse caso, o
@@ -80,68 +86,58 @@ public class AutenticacaoServico(
         // A senha está certa, mas o hash foi gerado com uma configuração antiga. Como temos a senha neste
         // momento, aproveitamos para gerar um hash atualizado.
         if (resultado == PasswordVerificationResult.SuccessRehashNeeded)
-            usuario.SenhaHash = hasher.HashPassword(usuario, dados.Senha);
-
-        var agora = relogio.GetUtcNow().UtcDateTime;
-        await db.Sessoes.Where(s => s.UsuarioId == usuario.Id && s.ExpiraEm <= agora).ExecuteDeleteAsync(ct);
-
-        var refreshToken = TokenServico.GerarRefreshToken();
-        var sessao = new Sessao
         {
-            UsuarioId = usuario.Id,
-            TokenHash = TokenServico.CalcularHash(refreshToken),
-            CriadoEm = agora,
-            ExpiraEm = agora.AddHours(opcoes.Value.SessaoHoras),
-        };
-        db.Sessoes.Add(sessao);
-        await db.SaveChangesAsync(ct);
+            usuario.SenhaHash = hasher.HashPassword(usuario, dados.Senha);
+            await db.SaveChangesAsync(ct);
+        }
 
-        logger.LogInformation("Usuário {UsuarioId} entrou na sessão {SessaoId}", usuario.Id, sessao.Id);
-        return CriarResposta(usuario, sessao, refreshToken);
+        // O JWT guarda datas em segundos inteiros. Arredondar aqui faz o login e o refresh mostrarem a mesma data.
+        var fim = relogio.GetUtcNow().AddHours(opcoes.Value.SessaoHoras).ToUnixTimeSeconds();
+        var sessaoExpiraEm = DateTimeOffset.FromUnixTimeSeconds(fim).UtcDateTime;
+
+        logger.LogInformation("Usuário {UsuarioId} entrou", usuario.Id);
+        return CriarResposta(usuario, tokens.EmitirRefreshToken(usuario, sessaoExpiraEm), sessaoExpiraEm);
     }
 
     /// <summary>
-    /// Emite outro JWT enquanto o usuário estiver logado, com os dados atuais dele.
+    /// Emite outro JWT enquanto o refresh token valer, com os dados atuais do usuário.
     /// </summary>
     public async Task<TokenResposta> RenovarAsync(string refreshToken, CancellationToken ct)
     {
-        var hash = TokenServico.CalcularHash(refreshToken);
-        var agora = relogio.GetUtcNow().UtcDateTime;
-        // Include carrega também o usuário da sessão, usando um JOIN. Sem ele, sessao.Usuario seria nulo.
-        var sessao = await db.Sessoes.AsNoTracking()
-            .Include(s => s.Usuario)
-            .SingleOrDefaultAsync(s => s.TokenHash == hash && s.ExpiraEm > agora && s.Usuario.Ativo, ct)
-            ?? throw new NaoAutenticadoException("Sessão encerrada ou expirada. Faça login novamente.");
+        var refresh = await tokens.LerRefreshTokenAsync(refreshToken)
+            ?? throw new NaoAutenticadoException(SessaoInvalida);
 
-        return CriarResposta(sessao.Usuario, sessao, refreshToken);
+        // A assinatura não diz se o usuário ainda está ativo. Por isso, consultamos o banco. AsNoTracking
+        // desliga o acompanhamento de mudanças, porque aqui só lemos os dados.
+        var usuario = await db.Usuarios.AsNoTracking()
+            .SingleOrDefaultAsync(u => u.Id == refresh.UsuarioId && u.Ativo, ct)
+            ?? throw new NaoAutenticadoException(SessaoInvalida);
+
+        return CriarResposta(usuario, refreshToken, refresh.SessaoExpiraEm);
     }
 
     /// <summary>
-    /// Retorna o perfil atual do usuário, ou nulo se a sessão acabou ou o usuário foi desativado.
+    /// Retorna o perfil atual do usuário, ou nulo se a sessão terminou ou o usuário não está ativo.
     /// É chamado em toda requisição com JWT.
     /// </summary>
-    public Task<Perfil?> BuscarPerfilAtualAsync(Guid sessaoId, int usuarioId, CancellationToken ct)
+    public async Task<Perfil?> BuscarPerfilAtualAsync(long usuarioId, DateTime sessaoExpiraEm, CancellationToken ct)
     {
-        var agora = relogio.GetUtcNow().UtcDateTime;
-        // Consulta rápida: busca a sessão pela chave primária e retorna só o perfil. Se nenhuma sessão atender
-        // a todas as condições, o resultado é nulo. A conversão para "Perfil?" é essencial: sem ela, o
-        // resultado vazio seria Solicitante, o valor 0 do enum, e o acesso seria liberado por engano.
-        return db.Sessoes
-            .Where(s => s.Id == sessaoId && s.UsuarioId == usuarioId && s.ExpiraEm > agora && s.Usuario.Ativo)
-            .Select(s => (Perfil?)s.Usuario.Perfil)
+        if (sessaoExpiraEm <= relogio.GetUtcNow().UtcDateTime)
+            return null;
+
+        // Consulta rápida: busca o usuário pela chave primária e retorna só o perfil. Se ele não existir ou não
+        // estiver ativo, o resultado é nulo. A conversão para "Perfil?" é essencial: sem ela, o resultado vazio
+        // seria Solicitante, o valor 0 do enum, e o acesso seria liberado por engano.
+        return await db.Usuarios
+            .Where(u => u.Id == usuarioId && u.Ativo)
+            .Select(u => (Perfil?)u.Perfil)
             .SingleOrDefaultAsync(ct);
     }
 
-    public async Task SairAsync(string refreshToken, CancellationToken ct)
-    {
-        var hash = TokenServico.CalcularHash(refreshToken);
-        await db.Sessoes.Where(s => s.TokenHash == hash).ExecuteDeleteAsync(ct);
-    }
-
-    private TokenResposta CriarResposta(Usuario usuario, Sessao sessao, string refreshToken) => new(
-        tokens.EmitirJwt(usuario, sessao.Id),
+    private TokenResposta CriarResposta(Usuario usuario, string refreshToken, DateTime sessaoExpiraEm) => new(
+        tokens.EmitirJwt(usuario, sessaoExpiraEm),
         "Bearer",
         (int)JwtOpcoes.Validade.TotalSeconds,
         refreshToken,
-        sessao.ExpiraEm);
+        sessaoExpiraEm);
 }

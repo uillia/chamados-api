@@ -3,8 +3,8 @@
 namespace Chamados.Api.Dominio;
 
 // ENUM é um tipo com uma lista fixa de valores. Por dentro, eles são números que começam em 0
-// (Solicitante = 0, Tecnico = 1...). Nesta API, aparecem como texto tanto no JSON (Program.cs) quanto
-// no banco (AppDbContext.cs).
+// (Solicitante = 0, Tecnico = 1...). Nesta API, aparecem como texto no JSON (Program.cs). No banco,
+// também são texto, mas com outros nomes (ConversorPerfil.cs).
 //
 // Comentários com três barras (///) são documentação XML: aparecem no editor ao passar o mouse.
 // Nos contratos e nos enums, também aparecem no Swagger. Por isso, as explicações de estudo usam só

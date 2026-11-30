@@ -18,39 +18,26 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     // Cada DbSet representa uma tabela. Por exemplo, db.Usuarios.Where(u => u.Ativo) vira um SELECT com
     // WHERE. <Usuario> é um GENÉRICO: DbSet funciona com qualquer entidade, e aqui usamos Usuario.
     public DbSet<Usuario> Usuarios => Set<Usuario>();
-    public DbSet<Sessao> Sessoes => Set<Sessao>();
 
     // "override" substitui um método da classe base. "protected" permite acesso só a esta classe e às que
     // herdam dela. A convenção abaixo vale para todas as propriedades do tipo Perfil.
     protected override void ConfigureConventions(ModelConfigurationBuilder configuracao)
     {
-        // Enums gravados como texto: o banco fica legível e a ordem no código pode mudar.
-        configuracao.Properties<Perfil>().HaveConversion<string>().HaveMaxLength(20);
+        // Grava o perfil com os nomes usados no banco (veja ConversorPerfil.cs).
+        configuracao.Properties<Perfil>().HaveConversion<ConversorPerfil>().HaveMaxLength(20);
     }
 
-    // Aqui, a FLUENT API define tabelas, tamanhos, índices e relacionamentos. O que não está aqui segue as
-    // convenções do EF Core: "Id" é a chave primária, e string sem "?" vira uma coluna NOT NULL.
+    // Aqui, a FLUENT API informa os tamanhos das colunas. O que não está aqui segue as convenções do EF Core:
+    // "Id" é a chave primária, e string sem "?" corresponde a uma coluna NOT NULL.
+    // O banco também tem um índice único em lower(email), que impede e-mails repetidos (RF01). Só consultar
+    // antes de salvar não bastaria: dois cadastros simultâneos poderiam passar por essa consulta.
     protected override void OnModelCreating(ModelBuilder modelo)
     {
         modelo.Entity<Usuario>(e =>
         {
-            e.Property(u => u.Nome).HasMaxLength(120);
-            e.Property(u => u.Email).HasMaxLength(200);
-            e.Property(u => u.SenhaHash).HasMaxLength(500);
-            // ÍNDICE ÚNICO: acelera a busca por e-mail, e o banco impede repetições (RF01). Só consultar antes de
-            // salvar não bastaria: dois cadastros simultâneos poderiam passar por essa consulta.
-            e.HasIndex(u => u.Email).IsUnique();
-        });
-
-        modelo.Entity<Sessao>(e =>
-        {
-            // O id vem do C# (veja Sessao.cs), e não do banco.
-            e.Property(s => s.Id).ValueGeneratedNever();
-            e.Property(s => s.TokenHash).HasMaxLength(64);
-            e.HasIndex(s => s.TokenHash).IsUnique();
-            // Uma sessão tem um usuário (HasOne), e um usuário pode ter várias sessões (WithMany).
-            // Com Cascade, apagar o usuário também apaga as sessões dele.
-            e.HasOne(s => s.Usuario).WithMany().HasForeignKey(s => s.UsuarioId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(u => u.Nome).HasMaxLength(150);
+            e.Property(u => u.Email).HasMaxLength(254);
+            e.Property(u => u.SenhaHash).HasMaxLength(255);
         });
     }
 }

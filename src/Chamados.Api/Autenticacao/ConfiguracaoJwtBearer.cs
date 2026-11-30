@@ -28,27 +28,13 @@ public class ConfiguracaoJwtBearer(IOptions<JwtOpcoes> opcoes) : IConfigureNamed
         // Mantém os nomes originais das claims, como "sub". Por padrão, o .NET troca alguns deles por nomes
         // longos, em formato de URL.
         bearer.MapInboundClaims = false;
-        bearer.TokenValidationParameters = new TokenValidationParameters
-        {
-            // Um JWT só é aceito se tiver sido emitido por esta API (issuer) e para ela (audience), se a
-            // assinatura estiver correta e se ainda estiver no prazo.
-            ValidIssuer = jwt.Emissor,
-            ValidAudience = jwt.Audiencia,
-            IssuerSigningKey = TokenServico.CriarChave(jwt),
-            ValidateIssuerSigningKey = true,
-            // Aceita só o algoritmo que a API usa para assinar. Isso evita que alguém escolha outro, em um tipo de
-            // ataque conhecido como "confusão de algoritmos".
-            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-            RequireExpirationTime = true,
-            ValidateLifetime = true,
-            // O padrão é 5 minutos de tolerância. Com ele, o token de 15 minutos valeria 20.
-            ClockSkew = TimeSpan.Zero,
-            // Indica quais claims preenchem User.Identity.Name e o perfil usado em [Authorize(Roles = "...")].
-            NameClaimType = ClaimsJwt.Nome,
-            RoleClaimType = ClaimsJwt.Perfil,
-        };
+        // As regras de validação ficam em TokenServico, porque o refresh token também as usa.
+        bearer.TokenValidationParameters = TokenServico.CriarValidacao(jwt, jwt.Audiencia);
+        // Indica quais claims preenchem User.Identity.Name e o perfil usado em [Authorize(Roles = "...")].
+        bearer.TokenValidationParameters.NameClaimType = ClaimsJwt.Nome;
+        bearer.TokenValidationParameters.RoleClaimType = ClaimsJwt.Perfil;
         // EVENTOS permitem executar código em certos momentos da autenticação:
-        //   OnTokenValidated:       o JWT passou nas validações acima, e agora conferimos a sessão.
+        //   OnTokenValidated:       o JWT passou nas validações acima, e agora conferimos a sessão e o usuário.
         //   OnAuthenticationFailed: a validação do JWT falhou, por exemplo, porque ele expirou.
         bearer.Events = new JwtBearerEvents
         {
@@ -63,14 +49,14 @@ public class ConfiguracaoJwtBearer(IOptions<JwtOpcoes> opcoes) : IConfigureNamed
     }
 
     /// <summary>
-    /// Roda depois que a assinatura e a validade do JWT foram aceitas. Confere a sessão no banco, para que
-    /// logout, desativação e troca de perfil valham já na próxima requisição, sem esperar o JWT expirar.
+    /// Roda depois que a assinatura e a validade do JWT foram aceitas. Confere se a sessão está no prazo
+    /// e consulta o usuário no banco, para que desativação e troca de perfil valham já na próxima requisição.
     /// </summary>
     private static async Task ConferirSessaoAsync(TokenValidatedContext contexto)
     {
         // Um JWT costuma ser STATELESS: a API consegue validá-lo sem consultar o banco. É rápido, mas não
-        // permite cancelar um token antes do prazo. Aqui, aceitamos fazer uma consulta por requisição para
-        // poder cancelar o acesso na hora.
+        // permite cancelar um token antes do prazo. Aqui, fazemos uma consulta por requisição para barrar na
+        // hora quem foi desativado. Já o logout não é registrado no banco, então não cancela os tokens.
         //
         // "(ClaimsIdentity)" é uma conversão de tipo (cast). Ela lança uma exceção se o objeto não for desse
         // tipo.
@@ -78,9 +64,9 @@ public class ConfiguracaoJwtBearer(IOptions<JwtOpcoes> opcoes) : IConfigureNamed
         var identidade = (ClaimsIdentity)contexto.Principal!.Identity!;
 
         // TryParse tenta converter o texto e retorna true ou false, sem lançar uma exceção se não conseguir.
-        // Já "out var sessaoId" cria a variável que recebe o valor convertido.
-        if (!Guid.TryParse(identidade.FindFirst(ClaimsJwt.SessaoId)?.Value, out var sessaoId) ||
-            !int.TryParse(identidade.FindFirst(ClaimsJwt.UsuarioId)?.Value, out var usuarioId))
+        // Já "out var usuarioId" cria a variável que recebe o valor convertido.
+        if (!long.TryParse(identidade.FindFirst(ClaimsJwt.UsuarioId)?.Value, out var usuarioId) ||
+            !long.TryParse(identidade.FindFirst(ClaimsJwt.SessaoExpiraEm)?.Value, out var fimDaSessao))
         {
             contexto.Fail("O JWT não identifica o usuário e a sessão.");
             return;
@@ -90,13 +76,14 @@ public class ConfiguracaoJwtBearer(IOptions<JwtOpcoes> opcoes) : IConfigureNamed
         // opções do JWT são criadas uma vez e reutilizadas, enquanto AutenticacaoServico é Scoped (um por
         // requisição). Por isso, pedimos o serviço da requisição atual.
         var autenticacao = http.RequestServices.GetRequiredService<AutenticacaoServico>();
-        var perfil = await autenticacao.BuscarPerfilAtualAsync(sessaoId, usuarioId, http.RequestAborted);
+        var perfil = await autenticacao.BuscarPerfilAtualAsync(
+            usuarioId, EpochTime.DateTime(fimDaSessao), http.RequestAborted);
         if (perfil is null)
         {
             // HttpContext.Items guarda dados só durante esta requisição. O TratadorDeErros lê este valor para
             // montar a mensagem. Em seguida, Fail recusa a autenticação. Se a rota exigir login, a API responde 401.
             http.Items[ItemSessaoEncerrada] = true;
-            contexto.Fail("Sessão encerrada.");
+            contexto.Fail("Sessão expirada ou usuário desativado.");
             return;
         }
 
