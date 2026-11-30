@@ -31,7 +31,7 @@ public class AuthController(AutenticacaoServico autenticacao) : ApiController
     // recebem o "ct" podem ser canceladas.
     public async Task<IActionResult> Registrar(RegistrarRequisicao dados, CancellationToken ct)
     {
-        var usuario = await autenticacao.RegistrarAsync(dados, ct);
+        var usuario = await autenticacao.RegistrarUsuarios(dados, ct);
         return StatusCode(StatusCodes.Status201Created, UsuarioResposta.De(usuario));
     }
 

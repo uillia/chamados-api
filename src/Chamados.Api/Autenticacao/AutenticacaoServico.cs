@@ -32,7 +32,7 @@ public class AutenticacaoServico(
     private static readonly string HashFicticio =
         new PasswordHasher<Usuario>().HashPassword(UsuarioFicticio, Guid.NewGuid().ToString());
 
-    public async Task<Usuario> RegistrarAsync(RegistrarRequisicao dados, CancellationToken ct)
+    public async Task<Usuario> RegistrarUsuarios(RegistrarRequisicao dados, CancellationToken ct)
     {
         var usuario = new Usuario
         {
